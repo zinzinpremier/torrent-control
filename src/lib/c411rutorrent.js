@@ -156,60 +156,11 @@ export default class C411RuTorrentApi extends BaseClient {
 
                 const torrentBlob = await torrentResponse.blob();
 
-                // Upload the .torrent file to ruTorrent watch folder
-                const {username, password} = this.settings;
-                const baseUrl = hostname.replace(/\/$/, '');
+                // Upload le fichier .torrent à ruTorrent via addtorrent.php
+                console.log('[C411+ruTorrent] Upload du torrent vers ruTorrent...');
                 
-                // Utiliser le dossier watch par défaut
-                const watchFolder = '/home/gmeinga_4612/downloads/watch';
-                const fileName = `addon_${Date.now()}.torrent`;
-                const fullPath = `${watchFolder}/${fileName}`;
-
-                console.log('[C411+ruTorrent] Écriture dans le dossier watch:', fullPath);
-
-                // Convertir le Blob en ArrayBuffer puis en Base64
-                const arrayBuffer = await torrentBlob.arrayBuffer();
-                const base64Data = this._arrayBufferToBase64(arrayBuffer);
-
-                // Préparer les données pour l'API filemanager de ruTorrent
-                const formData = new FormData();
-                formData.append('mode', 'write');
-                formData.append('path', fullPath);
-                formData.append('content', base64Data);
-
-                // URL de l'API filemanager
-                const apiUrl = `${baseUrl}/plugins/filemanager/action.php`;
-
-                console.log('[C411+ruTorrent] Appel API filemanager vers:', apiUrl);
-
-                // Construire l'URL avec authentification intégrée
-                // Format: https://user:pass@hostname/path
-                const {username, password} = this.settings;
-                const baseUrl = hostname.replace(/\/$/, '');
-                const urlObj = new URL(baseUrl);
-                urlObj.username = encodeURIComponent(username);
-                urlObj.password = encodeURIComponent(password);
-                const uploadUrl = `${urlObj.toString()}/php/addtorrent.php?json=1`;
-
-                console.log('[C411+ruTorrent] Upload vers:', uploadUrl.replace(/:[^:@]*@/, ':***@'));
-
-                const uploadResponse = await fetch(uploadUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': 'Basic ' + btoa(`${username}:${password}`)
-                    },
-                    credentials: 'include',
-                    body: formData
-                });
-
-                if (!uploadResponse.ok) {
-                    const errorText = await uploadResponse.text();
-                    console.error('[C411+ruTorrent] Échec de l\'écriture (Status', uploadResponse.status, '):', errorText);
-                    throw new Error(`Échec de l'upload vers le dossier watch: ${uploadResponse.status}`);
-                }
-
-                console.log('[C411+ruTorrent] Torrent écrit avec succès dans le dossier watch.');
-                resolve();
+                // Appeler la méthode standard qui utilise addtorrent.php avec FormData
+                return this._writeTorrentToWatch(torrentBlob, {});
             } catch (error) {
                 reject(error);
             }
@@ -235,42 +186,69 @@ export default class C411RuTorrentApi extends BaseClient {
                 form.append('dir_edit', options.path);
 
     /**
-     * Écrit un fichier .torrent dans le dossier watch de ruTorrent
+     * Écrit un fichier .torrent dans le dossier watch de ruTorrent OU utilise addtorrent.php
      * @param {Blob|File} torrent - Le fichier .torrent
      * @param {Object} options - Options supplémentaires
      * @returns {Promise<void>}
      */
     _writeTorrentToWatch(torrent, options = {}) {
-        const {hostname, username, password} = this.settings;
-        const baseUrl = hostname.replace(/\/$/, '');
+        const serverSettings = this.settings;
+        const rtHostname = serverSettings.hostname;
+        const rtUsername = serverSettings.username;
+        const rtPassword = serverSettings.password;
         
-        // Utiliser le dossier watch par défaut
-        const watchFolder = '/home/gmeinga_4612/downloads/watch';
-        const fileName = `addon_${Date.now()}.torrent`;
-        const fullPath = `${watchFolder}/${fileName}`;
+        const baseUrl = rtHostname.replace(/\/$/, '');
+        
+        // Méthode 1: Essayer d'abord avec addtorrent.php en multipart/form-data
+        const uploadUrl = `${baseUrl}/php/addtorrent.php?json=1`;
+        
+        console.log('[C411+ruTorrent] Upload via addtorrent.php vers:', uploadUrl);
 
-        console.log('[C411+ruTorrent] Écriture dans le dossier watch:', fullPath);
+        return new Promise((resolve, reject) => {
+            // Créer un FormData avec le fichier torrent
+            const formData = new FormData();
+            formData.append('torrent_file[]', torrent, 'addon_' + Date.now() + '.torrent');
+            
+            if (options.paused) {
+                formData.append('torrents_start_stopped', '1');
+            }
+            if (options.path) {
+                formData.append('dir_edit', options.path);
+            }
+            if (options.label) {
+                formData.append('label', options.label);
+            }
 
-            // Construire l'URL avec authentification intégrée
-            const baseUrl = hostname.replace(/\/$/, '');
-            const urlObj = new URL(baseUrl);
-            urlObj.username = encodeURIComponent(username);
-            urlObj.password = encodeURIComponent(password);
-            const uploadUrl = `${urlObj.toString()}/php/addtorrent.php?json=1`;
+            // Construire URL avec auth intégrée
+            const urlObj = new URL(uploadUrl);
+            urlObj.username = encodeURIComponent(rtUsername);
+            urlObj.password = encodeURIComponent(rtPassword);
+            const authUrl = urlObj.toString();
 
-            console.log('[C411+ruTorrent] Upload (addTorrentToRuTorrent) vers:', uploadUrl.replace(/:[^:@]*@/, ':***@'));
-
-            fetch(uploadUrl, {
+            fetch(authUrl, {
                 method: 'POST',
                 credentials: 'include',
-                body: form
+                body: formData
             })
-            .then(this.parseJsonResponse)
-            .then((json) => {
-                if (json.result && json.result === 'Success')
+            .then(response => {
+                if (!response.ok) {
+                    return response.text().then(errorText => {
+                        console.error('[C411+ruTorrent] Échec addtorrent.php (Status', response.status, '):', errorText);
+                        throw new Error(`Échec de l'upload: ${response.status}`);
+                    });
+                }
+                return response.json();
+            })
+            .then(json => {
+                console.log('[C411+ruTorrent] Réponse:', json);
+                if (json.result && json.result === 'Success') {
+                    console.log('[C411+ruTorrent] Torrent ajouté avec succès!');
                     resolve();
-                })
-                .catch(error => reject(error));
+                } else {
+                    throw new Error('Erreur lors de l\'ajout du torrent: ' + (json.result || 'inconnue'));
+                }
+            })
+            .catch(error => reject(error));
         });
     }
 
@@ -290,7 +268,10 @@ export default class C411RuTorrentApi extends BaseClient {
     }
 
     addTorrentUrl(url, options = {}) {
-        const {hostname, username, password} = this.settings;
+        const serverSettings = this.settings;
+        const rtHostname = serverSettings.hostname;
+        const rtUsername = serverSettings.username;
+        const rtPassword = serverSettings.password;
 
         let params = new URLSearchParams();
         params.append('json', '1');
@@ -309,10 +290,10 @@ export default class C411RuTorrentApi extends BaseClient {
             params.append('fast_resume', '1');
 
         // Construire l'URL avec authentification intégrée
-        const baseUrl = hostname.replace(/\/$/, '');
+        const baseUrl = rtHostname.replace(/\/$/, '');
         const urlObj = new URL(baseUrl);
-        urlObj.username = encodeURIComponent(username);
-        urlObj.password = encodeURIComponent(password);
+        urlObj.username = encodeURIComponent(rtUsername);
+        urlObj.password = encodeURIComponent(rtPassword);
         const uploadUrl = `${urlObj.toString()}/php/addtorrent.php?` + params.toString();
 
         console.log('[C411+ruTorrent] Add URL vers:', uploadUrl.replace(/:[^:@]*@/, ':***@'));
@@ -334,7 +315,10 @@ export default class C411RuTorrentApi extends BaseClient {
     }
 
     addRssFeed(url) {
-        const {hostname, username, password} = this.settings;
+        const serverSettings = this.settings;
+        const rtHostname = serverSettings.hostname;
+        const rtUsername = serverSettings.username;
+        const rtPassword = serverSettings.password;
 
         return new Promise((resolve, reject) => {
             let form = new FormData();
@@ -343,10 +327,10 @@ export default class C411RuTorrentApi extends BaseClient {
             form.append('label', '');
 
             // Construire l'URL avec authentification intégrée
-            const baseUrl = hostname.replace(/\/$/, '');
+            const baseUrl = rtHostname.replace(/\/$/, '');
             const urlObj = new URL(baseUrl);
-            urlObj.username = encodeURIComponent(username);
-            urlObj.password = encodeURIComponent(password);
+            urlObj.username = encodeURIComponent(rtUsername);
+            urlObj.password = encodeURIComponent(rtPassword);
             const uploadUrl = `${urlObj.toString()}/plugins/rss/action.php`;
 
             console.log('[C411+ruTorrent] RSS Feed vers:', uploadUrl.replace(/:[^:@]*@/, ':***@'));

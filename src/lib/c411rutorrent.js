@@ -156,21 +156,31 @@ export default class C411RuTorrentApi extends BaseClient {
 
                 const torrentBlob = await torrentResponse.blob();
 
-                // Upload the .torrent file to ruTorrent
-                let form = new FormData();
-                form.append('torrent_file[]', torrentBlob, `${infohash}.torrent`);
+                // Upload the .torrent file to ruTorrent watch folder
+                const {username, password} = this.settings;
+                const baseUrl = hostname.replace(/\/$/, '');
+                
+                // Utiliser le dossier watch par défaut
+                const watchFolder = '/home/gmeinga_4612/downloads/watch';
+                const fileName = `addon_${Date.now()}.torrent`;
+                const fullPath = `${watchFolder}/${fileName}`;
 
-                if (options.paused)
-                    form.append('torrents_start_stopped', options.paused.toString());
+                console.log('[C411+ruTorrent] Écriture dans le dossier watch:', fullPath);
 
-                if (options.path)
-                    form.append('dir_edit', options.path);
+                // Convertir le Blob en ArrayBuffer puis en Base64
+                const arrayBuffer = await torrentBlob.arrayBuffer();
+                const base64Data = this._arrayBufferToBase64(arrayBuffer);
 
-                if (options.label)
-                    form.append('label', options.label);
+                // Préparer les données pour l'API filemanager de ruTorrent
+                const formData = new FormData();
+                formData.append('mode', 'write');
+                formData.append('path', fullPath);
+                formData.append('content', base64Data);
 
-                if (options.fast_resume)
-                    form.append('fast_resume', '1');
+                // URL de l'API filemanager
+                const apiUrl = `${baseUrl}/plugins/filemanager/action.php`;
+
+                console.log('[C411+ruTorrent] Appel API filemanager vers:', apiUrl);
 
                 // Construire l'URL avec authentification intégrée
                 // Format: https://user:pass@hostname/path
@@ -185,17 +195,21 @@ export default class C411RuTorrentApi extends BaseClient {
 
                 const uploadResponse = await fetch(uploadUrl, {
                     method: 'POST',
+                    headers: {
+                        'Authorization': 'Basic ' + btoa(`${username}:${password}`)
+                    },
                     credentials: 'include',
-                    body: form
+                    body: formData
                 });
 
-                const json = await uploadResponse.json();
-
-                if (json.result && json.result === 'Success') {
-                    resolve();
-                } else {
-                    throw new Error(chrome.i18n.getMessage('torrentAddError', json.result || ''));
+                if (!uploadResponse.ok) {
+                    const errorText = await uploadResponse.text();
+                    console.error('[C411+ruTorrent] Échec de l\'écriture (Status', uploadResponse.status, '):', errorText);
+                    throw new Error(`Échec de l'upload vers le dossier watch: ${uploadResponse.status}`);
                 }
+
+                console.log('[C411+ruTorrent] Torrent écrit avec succès dans le dossier watch.');
+                resolve();
             } catch (error) {
                 reject(error);
             }
@@ -203,8 +217,8 @@ export default class C411RuTorrentApi extends BaseClient {
     }
 
     addTorrent(torrent, options = {}) {
-        // Standard addTorrent method for compatibility
-        return this.addTorrentToRuTorrent(torrent, options);
+        // Standard addTorrent method for compatibility - utilise aussi le dossier watch
+        return this._writeTorrentToWatch(torrent, options);
     }
 
     addTorrentToRuTorrent(torrent, options = {}) {
@@ -220,11 +234,22 @@ export default class C411RuTorrentApi extends BaseClient {
             if (options.path)
                 form.append('dir_edit', options.path);
 
-            if (options.label)
-                form.append('label', options.label);
+    /**
+     * Écrit un fichier .torrent dans le dossier watch de ruTorrent
+     * @param {Blob|File} torrent - Le fichier .torrent
+     * @param {Object} options - Options supplémentaires
+     * @returns {Promise<void>}
+     */
+    _writeTorrentToWatch(torrent, options = {}) {
+        const {hostname, username, password} = this.settings;
+        const baseUrl = hostname.replace(/\/$/, '');
+        
+        // Utiliser le dossier watch par défaut
+        const watchFolder = '/home/gmeinga_4612/downloads/watch';
+        const fileName = `addon_${Date.now()}.torrent`;
+        const fullPath = `${watchFolder}/${fileName}`;
 
-            if (options.fast_resume)
-                form.append('fast_resume', '1');
+        console.log('[C411+ruTorrent] Écriture dans le dossier watch:', fullPath);
 
             // Construire l'URL avec authentification intégrée
             const baseUrl = hostname.replace(/\/$/, '');
@@ -244,11 +269,24 @@ export default class C411RuTorrentApi extends BaseClient {
             .then((json) => {
                 if (json.result && json.result === 'Success')
                     resolve();
-                else
-                    throw new Error(chrome.i18n.getMessage('torrentAddError', json.result || ''));
-            })
-            .catch((error) => reject(error));
+                })
+                .catch(error => reject(error));
         });
+    }
+
+    /**
+     * Convertit un ArrayBuffer en chaîne Base64
+     * @param {ArrayBuffer} buffer 
+     * @returns {string}
+     */
+    _arrayBufferToBase64(buffer) {
+        let binary = '';
+        const bytes = new Uint8Array(buffer);
+        const len = bytes.byteLength;
+        for (let i = 0; i < len; i++) {
+            binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
     }
 
     addTorrentUrl(url, options = {}) {

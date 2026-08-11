@@ -173,9 +173,17 @@ export default class C411RuTorrentApi extends BaseClient {
     }
 
     addTorrentToRuTorrent(torrent, options = {}) {
-        // Méthode dépréciée - utilise maintenant le dossier watch
-        return this._writeTorrentToWatch(torrent, options);
-    }
+        const {hostname, username, password} = this.settings;
+
+        return new Promise((resolve, reject) => {
+            let form = new FormData();
+            form.append('torrent_file[]', torrent, options.filename || 'temp.torrent');
+
+            if (options.paused)
+                form.append('torrents_start_stopped', options.paused.toString());
+
+            if (options.path)
+                form.append('dir_edit', options.path);
 
     /**
      * Écrit un fichier .torrent dans le dossier watch de ruTorrent OU utilise addtorrent.php
